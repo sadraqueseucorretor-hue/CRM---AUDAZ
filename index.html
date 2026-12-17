@@ -1697,7 +1697,7 @@ function doGet(e) {
         <div class="p-4">
             <!-- Navegação mês -->
             <div class="flex items-center justify-between mb-3">
-                <button onclick="fuPickerPrevMonth()" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all"><i class="fa-solid fa-chevron-left text-xs"></i></button>
+                <button id="fu-picker-prev" onclick="fuPickerPrevMonth()" class="disabled:opacity-30 disabled:pointer-events-none w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all"><i class="fa-solid fa-chevron-left text-xs"></i></button>
                 <span id="fu-picker-month-label" class="text-sm font-bold text-white"></span>
                 <button onclick="fuPickerNextMonth()" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all"><i class="fa-solid fa-chevron-right text-xs"></i></button>
             </div>

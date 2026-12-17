@@ -2569,7 +2569,20 @@ window.toggleSidebar = function() {
             document.getElementById('form-new-lead').addEventListener('scroll', _nlBrokerClose, true);
         })();
 
+        // 'YYYY-MM-DDTHH:MM' no horário local (formato do input datetime-local)
+        function _localDTValue(d) {
+            const p = n => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+        }
+
         window.openNewLeadModal = function() {
+            // Follow-up já começa no momento atual e não aceita data passada
+            const nlFu = document.getElementById('nl-followUp');
+            if(nlFu) {
+                const agora = new Date(); agora.setSeconds(0, 0);
+                nlFu.min = _localDTValue(agora);
+                if(!nlFu.value || nlFu.value < nlFu.min) nlFu.value = nlFu.min;
+            }
             const search = document.getElementById('nl-broker-search');
             if(currentUser.role === 'Corretor') { 
                 _nlBrokerSet(currentUser.name);
@@ -2603,6 +2616,13 @@ window.toggleSidebar = function() {
                     return;
                 }
                 
+                const nlFuVal = document.getElementById('nl-followUp')?.value;
+                if(nlFuVal && new Date(nlFuVal) < new Date(Date.now() - 60000)) {
+                    showToast('O follow-up precisa ser para frente (a partir de agora).', 'error');
+                    document.getElementById('nl-followUp').focus();
+                    return;
+                }
+
                 // Digitou um nome no Corretor Atribuído mas não escolheu da lista
                 const nlBrokerTxt = document.getElementById('nl-broker-search').value.trim();
                 if(currentUser.role !== 'Corretor' && nlBrokerTxt && nlBrokerTxt !== document.getElementById('nl-broker').value) {
@@ -5508,9 +5528,8 @@ window.toggleSidebar = function() {
             e.stopPropagation();
             _fuLeadId = leadId;
             const lead = DB.leads.find(l => l.id === leadId);
-            _fuPickerDate = lead?.followUp ? new Date(lead.followUp) : new Date();
-            // Se não tem follow-up, avança 1 hora
-            if(!lead?.followUp) _fuPickerDate.setHours(_fuPickerDate.getHours() + 1, 0, 0, 0);
+            // Sempre começa no momento atual (próximo horário disponível) — follow-up só pra frente
+            _fuPickerDate = _fuMinDate();
 
             renderFuPicker();
             const popup = document.getElementById('fu-picker-popup');
@@ -5530,12 +5549,43 @@ window.toggleSidebar = function() {
             popup.style.top = top + 'px';
         };
 
+        // Primeiro horário permitido: agora arredondado pros próximos 15 min, dentro da
+        // faixa do seletor (07:00–21:45). Depois das 21:45 vai pra amanhã 07:00.
+        function _fuMinDate() {
+            const d = new Date();
+            d.setSeconds(0, 0);
+            d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15);
+            if(d.getHours() < 7) d.setHours(7, 0, 0, 0);
+            if(d.getHours() > 21) { d.setDate(d.getDate() + 1); d.setHours(7, 0, 0, 0); }
+            return d;
+        }
+        function _fuSameDay(a, b) {
+            return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+        }
+        // Desabilita hora/minuto que já passaram quando o dia escolhido é o primeiro dia permitido
+        function _fuSyncTimeOptions() {
+            const min = _fuMinDate();
+            const hourSel = document.getElementById('fu-picker-hour');
+            const minSel = document.getElementById('fu-picker-min');
+            const sameDay = _fuSameDay(_fuPickerDate, min);
+            [...hourSel.options].forEach(o => { o.disabled = sameDay && parseInt(o.value) < min.getHours(); });
+            if(hourSel.selectedOptions[0]?.disabled) hourSel.value = min.getHours();
+            const sameHour = sameDay && parseInt(hourSel.value) === min.getHours();
+            [...minSel.options].forEach(o => { o.disabled = sameHour && parseInt(o.value) < min.getMinutes(); });
+            if(minSel.selectedOptions[0]?.disabled) minSel.value = [...minSel.options].find(o => !o.disabled).value;
+        }
+
         function renderFuPicker() {
+            const minDate = _fuMinDate();
+            if(_fuPickerDate < minDate) _fuPickerDate = new Date(minDate);
             const y = _fuPickerDate.getFullYear(), m = _fuPickerDate.getMonth();
             document.getElementById('fu-picker-month-label').textContent = MESES_PICKER[m] + ' ' + y;
+            // Não volta pra meses anteriores ao primeiro dia permitido
+            document.getElementById('fu-picker-prev').disabled = (y < minDate.getFullYear()) || (y === minDate.getFullYear() && m <= minDate.getMonth());
             // Hora e minuto
             document.getElementById('fu-picker-hour').value = _fuPickerDate.getHours();
             document.getElementById('fu-picker-min').value = Math.floor(_fuPickerDate.getMinutes() / 15) * 15;
+            _fuSyncTimeOptions();
             // Grid de dias
             const grid = document.getElementById('fu-picker-grid');
             const firstDay = new Date(y, m, 1).getDay();
@@ -5546,29 +5596,40 @@ window.toggleSidebar = function() {
             for(let d = 1; d <= daysInMonth; d++) {
                 const isSelected = d === _fuPickerDate.getDate() && m === _fuPickerDate.getMonth() && y === _fuPickerDate.getFullYear();
                 const isToday = d === today.getDate() && m === today.getMonth() && y === today.getFullYear();
-                const isPast = new Date(y, m, d) < new Date(today.getFullYear(), today.getMonth(), today.getDate());
-                html += `<button onclick="fuPickerSelectDay(${d})" class="w-8 h-8 rounded-lg text-sm font-medium transition-all mx-auto flex items-center justify-center
-                    ${isSelected ? 'bg-blue-600 text-white font-bold shadow-lg' : isPast ? 'text-slate-600 hover:bg-slate-700 hover:text-slate-300' : isToday ? 'border border-blue-500/50 text-blue-300 hover:bg-blue-600/20' : 'text-slate-300 hover:bg-slate-600'}">${d}</button>`;
+                const isPast = new Date(y, m, d) < new Date(minDate.getFullYear(), minDate.getMonth(), minDate.getDate());
+                html += `<button ${isPast ? 'disabled' : `onclick="fuPickerSelectDay(${d})"`} class="w-8 h-8 rounded-lg text-sm font-medium transition-all mx-auto flex items-center justify-center
+                    ${isSelected ? 'bg-blue-600 text-white font-bold shadow-lg' : isPast ? 'text-slate-700 line-through cursor-not-allowed' : isToday ? 'border border-blue-500/50 text-blue-300 hover:bg-blue-600/20' : 'text-slate-300 hover:bg-slate-600'}">${d}</button>`;
             }
             grid.innerHTML = html;
         }
 
-        window.fuPickerPrevMonth = function() {
-            _fuPickerDate.setMonth(_fuPickerDate.getMonth() - 1);
+        // Troca de mês sem "pular" (ex.: 31/jan → 3/mar): fixa no dia 1 e depois limita ao fim do mês
+        function _fuShiftMonth(delta) {
+            const dia = _fuPickerDate.getDate();
+            _fuPickerDate.setDate(1);
+            _fuPickerDate.setMonth(_fuPickerDate.getMonth() + delta);
+            const fim = new Date(_fuPickerDate.getFullYear(), _fuPickerDate.getMonth() + 1, 0).getDate();
+            _fuPickerDate.setDate(Math.min(dia, fim));
             renderFuPicker();
-        };
-        window.fuPickerNextMonth = function() {
-            _fuPickerDate.setMonth(_fuPickerDate.getMonth() + 1);
-            renderFuPicker();
-        };
+        }
+        function _fuReadTime() {
+            _fuPickerDate.setHours(parseInt(document.getElementById('fu-picker-hour').value), parseInt(document.getElementById('fu-picker-min').value), 0, 0);
+        }
+        window.fuPickerPrevMonth = function() { _fuReadTime(); _fuShiftMonth(-1); };
+        window.fuPickerNextMonth = function() { _fuReadTime(); _fuShiftMonth(1); };
         window.fuPickerSelectDay = function(d) {
+            _fuReadTime();
             _fuPickerDate.setDate(d);
             renderFuPicker();
         };
+        document.getElementById('fu-picker-hour')?.addEventListener('change', _fuSyncTimeOptions);
         window.fuPickerConfirm = function() {
-            const h = parseInt(document.getElementById('fu-picker-hour').value);
-            const min = parseInt(document.getElementById('fu-picker-min').value);
-            _fuPickerDate.setHours(h, min, 0, 0);
+            _fuReadTime();
+            if(_fuPickerDate < _fuMinDate()) {
+                showToast('O follow-up precisa ser para frente (a partir de agora).', 'error');
+                renderFuPicker();
+                return;
+            }
             const lead = DB.leads.find(l => l.id === _fuLeadId);
             if(lead) {
                 lead.followUp = _fuPickerDate.toISOString();
