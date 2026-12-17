@@ -5124,9 +5124,12 @@ window.toggleSidebar = function() {
             lead.timeline.unshift(`[${getTime()}] ${currentUser.name} adicionou observação na aba Mensagens`);
             lead.updatedAt = now.toISOString();
             lead.updatedBy = currentUser.name;
+            // Comentar conta como contato: follow-up passa a ser o momento do comentário
+            lead.followUp = now.toISOString();
 
             saveLeadsDB();
             input.value = '';
+            _fuRefreshUI(lead);
             renderLeadMessages(lead);
             renderTimeline(lead);
             showToast('Observação adicionada à conversa.', 'success');
@@ -5634,34 +5637,40 @@ window.toggleSidebar = function() {
             if(lead) {
                 lead.followUp = _fuPickerDate.toISOString();
                 saveLeadsDB();
-                // Atualiza o slot inteiro do card com o novo fuRow
-                const card = document.querySelector(`[data-id="${_fuLeadId}"]`);
-                if(card) {
-                    const fi = followUpInfo(lead.followUp);
-                    const slot = card.querySelector('.fu-badge-slot');
-                    if(slot && fi) {
-                        slot.outerHTML = `<div class="fu-badge-slot flex items-center gap-1.5 mt-2">
-                            <span class="fu-badge inline-flex items-center gap-1 px-2 py-0.5 rounded ${fi.overdue?'bg-red-500/15 text-red-400':'bg-blue-500/15 text-blue-300'} text-[10px] font-semibold pointer-events-none"><i class="fa-solid fa-clock text-[9px]"></i>${fi.text}</span>
-                            <button onclick="openFollowUpPicker(event,'${_fuLeadId}')" title="Editar follow-up" class="w-5 h-5 rounded ${fi.overdue?'text-red-400 hover:bg-red-500':'text-blue-400 hover:bg-blue-500'} hover:text-white transition-all flex items-center justify-center text-[10px]"><i class="fa-solid fa-pen"></i></button>
-                        </div>`;
-                    }
-                }
-                // Atualiza o cabeçalho do modal do lead se estiver aberto para este lead
-                const ldIdEl = document.getElementById('ld-id');
-                if(ldIdEl && ldIdEl.value === _fuLeadId) {
-                    const fi = followUpInfo(lead.followUp);
-                    const fuSpan = fi
-                        ? `<span id="ld-fu-badge" class="text-[11px] px-2.5 py-1 rounded font-bold ml-2 align-middle ${fi.overdue ? 'bg-red-500 text-white' : 'bg-blue-600 text-white'}"><i class="fa-solid fa-clock mr-1"></i>${fi.text}</span><button onclick="openFollowUpPicker(event,'${lead.id}')" class="text-[11px] px-2.5 py-1 rounded font-bold ml-1 align-middle bg-slate-700 hover:bg-blue-600 text-slate-300 hover:text-white transition-all"><i class="fa-solid fa-clock mr-1"></i>Follow-up</button>`
-                        : `<button onclick="openFollowUpPicker(event,'${lead.id}')" class="text-[11px] px-2.5 py-1 rounded font-medium ml-2 align-middle bg-slate-700 hover:bg-blue-600 text-slate-400 hover:text-white transition-all"><i class="fa-solid fa-calendar-plus mr-1"></i>Follow-up</button>`;
-                    const nameEl = document.getElementById('ld-name');
-                    if(nameEl) nameEl.innerHTML = `${lead.numId ? '<span class="text-blue-400 text-lg align-middle mr-1">'+formatNumId(lead.numId)+'</span>' : ''}${escapeHtml(lead.name)}${fuSpan}`;
-                }
+                _fuRefreshUI(lead);
                 showToast('Follow-up agendado: ' + _fuPickerDate.toLocaleString('pt-BR', {day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}), 'success');
                 // Re-renderiza o kanban para reposicionar o card pela urgência do follow-up
                 if(['leads','analise','financeiro'].includes(currentView)) renderKanban(currentPipeline);
             }
             document.getElementById('fu-picker-popup').classList.add('hidden');
         };
+        // Atualiza o badge de follow-up no card do kanban e no cabeçalho do lead aberto
+        function _fuRefreshUI(lead) {
+            const _fuLeadId = lead.id;
+            // Atualiza o slot inteiro do card com o novo fuRow
+            const card = document.querySelector(`[data-id="${_fuLeadId}"]`);
+            if(card) {
+                const fi = followUpInfo(lead.followUp);
+                const slot = card.querySelector('.fu-badge-slot');
+                if(slot && fi) {
+                    slot.outerHTML = `<div class="fu-badge-slot flex items-center gap-1.5 mt-2">
+                        <span class="fu-badge inline-flex items-center gap-1 px-2 py-0.5 rounded ${fi.overdue?'bg-red-500/15 text-red-400':'bg-blue-500/15 text-blue-300'} text-[10px] font-semibold pointer-events-none"><i class="fa-solid fa-clock text-[9px]"></i>${fi.text}</span>
+                        <button onclick="openFollowUpPicker(event,'${_fuLeadId}')" title="Editar follow-up" class="w-5 h-5 rounded ${fi.overdue?'text-red-400 hover:bg-red-500':'text-blue-400 hover:bg-blue-500'} hover:text-white transition-all flex items-center justify-center text-[10px]"><i class="fa-solid fa-pen"></i></button>
+                    </div>`;
+                }
+            }
+            // Atualiza o cabeçalho do modal do lead se estiver aberto para este lead
+            const ldIdEl = document.getElementById('ld-id');
+            if(ldIdEl && ldIdEl.value === _fuLeadId) {
+                const fi = followUpInfo(lead.followUp);
+                const fuSpan = fi
+                    ? `<span id="ld-fu-badge" class="text-[11px] px-2.5 py-1 rounded font-bold ml-2 align-middle ${fi.overdue ? 'bg-red-500 text-white' : 'bg-blue-600 text-white'}"><i class="fa-solid fa-clock mr-1"></i>${fi.text}</span><button onclick="openFollowUpPicker(event,'${lead.id}')" class="text-[11px] px-2.5 py-1 rounded font-bold ml-1 align-middle bg-slate-700 hover:bg-blue-600 text-slate-300 hover:text-white transition-all"><i class="fa-solid fa-clock mr-1"></i>Follow-up</button>`
+                    : `<button onclick="openFollowUpPicker(event,'${lead.id}')" class="text-[11px] px-2.5 py-1 rounded font-medium ml-2 align-middle bg-slate-700 hover:bg-blue-600 text-slate-400 hover:text-white transition-all"><i class="fa-solid fa-calendar-plus mr-1"></i>Follow-up</button>`;
+                const nameEl = document.getElementById('ld-name');
+                if(nameEl) nameEl.innerHTML = `${lead.numId ? '<span class="text-blue-400 text-lg align-middle mr-1">'+formatNumId(lead.numId)+'</span>' : ''}${escapeHtml(lead.name)}${fuSpan}`;
+            }
+        }
+
         window.fuPickerCancel = function() {
             document.getElementById('fu-picker-popup').classList.add('hidden');
         };
