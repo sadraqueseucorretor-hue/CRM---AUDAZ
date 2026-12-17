@@ -1695,8 +1695,7 @@ window.toggleSidebar = function() {
             openNewLeadModal();
             // Força pipeline distribuicao após abrir o modal
             setTimeout(() => {
-                const select = document.getElementById('nl-broker');
-                if(select) { select.value = 'Não Atribuído'; select.disabled = false; }
+                if(currentUser.role !== 'Corretor') _nlBrokerSet('');
                 window._pendingDistribuir = true;
             }, 100);
         }
@@ -1717,9 +1716,6 @@ window.toggleSidebar = function() {
         function populateBrokerDropdowns() {
             const brokers = DB.users.filter(u => u.role === 'Corretor' || u.role === 'Gerente').map(u => u.name);
             const allOptions = ['<option value="Não Atribuído">Não Atribuído</option>'].concat(brokers.map(b => `<option value="${b}">${b}</option>`)).join('');
-            
-            const newLeadSelect = document.getElementById('nl-broker');
-            if(newLeadSelect) newLeadSelect.innerHTML = allOptions;
             
             const ldBrokerSelect = document.getElementById('ld-broker');
             if(ldBrokerSelect) ldBrokerSelect.innerHTML = allOptions;
@@ -2505,13 +2501,82 @@ window.toggleSidebar = function() {
             renderKanban(currentPipeline);
         }, 250);
 
+        // Corretor Atribuído (Novo Lead): campo de busca que só lista Corretor/Gerente ATIVOS.
+        // O valor escolhido fica no input hidden #nl-broker (o submit continua lendo dele).
+        function _nlBrokerAtivos() {
+            return DB.users.filter(u => (u.role === 'Corretor' || u.role === 'Gerente') && u.status === 'Ativo')
+                .map(u => u.name).filter(Boolean)
+                .sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        }
+        function _nlNorm(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+
+        function _nlBrokerSet(name) {
+            document.getElementById('nl-broker').value = name || 'Não Atribuído';
+            document.getElementById('nl-broker-search').value = name || '';
+            _nlBrokerClose();
+        }
+        function _nlBrokerClose() {
+            const list = document.getElementById('nl-broker-list');
+            if(list) list.classList.add('hidden');
+        }
+        function _nlBrokerRender() {
+            const input = document.getElementById('nl-broker-search');
+            const list = document.getElementById('nl-broker-list');
+            if(!input || !list || input.disabled) return;
+            const q = _nlNorm(input.value.trim());
+            const nomes = _nlBrokerAtivos().filter(n => !q || _nlNorm(n).includes(q));
+            const items = [`<div class="nl-broker-opt px-4 py-2 text-sm text-slate-400 italic cursor-pointer hover:bg-slate-700" data-name="">Não Atribuído (vai para A Distribuir)</div>`]
+                .concat(nomes.map(n => `<div class="nl-broker-opt px-4 py-2 text-sm text-white cursor-pointer hover:bg-slate-700 flex items-center gap-2" data-name="${_escAttr(n)}"><span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>${escapeHtml(n)}</div>`));
+            if(q && !nomes.length) items.push(`<div class="px-4 py-2 text-sm text-slate-500">Nenhum corretor ativo encontrado</div>`);
+            list.innerHTML = items.join('');
+            // fixed: o modal tem overflow-hidden, então a lista é posicionada pela tela
+            const r = input.getBoundingClientRect();
+            list.style.left = r.left + 'px';
+            list.style.width = r.width + 'px';
+            const abaixo = window.innerHeight - r.bottom;
+            if(abaixo < 240 && r.top > abaixo) { list.style.top = ''; list.style.bottom = (window.innerHeight - r.top + 4) + 'px'; }
+            else { list.style.bottom = ''; list.style.top = (r.bottom + 4) + 'px'; }
+            list.classList.remove('hidden');
+        }
+        (function setupNlBrokerSearch() {
+            const input = document.getElementById('nl-broker-search');
+            const list = document.getElementById('nl-broker-list');
+            if(!input || !list) return;
+            // o modal usa transform, que quebra position:fixed dos filhos — a lista vive no body
+            document.body.appendChild(list);
+            input.addEventListener('focus', _nlBrokerRender);
+            input.addEventListener('input', () => {
+                document.getElementById('nl-broker').value = 'Não Atribuído';
+                _nlBrokerRender();
+            });
+            input.addEventListener('keydown', e => {
+                if(e.key === 'Escape') { e.stopPropagation(); _nlBrokerClose(); }
+                if(e.key === 'Enter') {
+                    e.preventDefault();
+                    const first = list.querySelector('.nl-broker-opt[data-name]:not([data-name=""])');
+                    if(!list.classList.contains('hidden') && first) _nlBrokerSet(first.dataset.name);
+                }
+            });
+            // mousedown (antes do blur) pra seleção funcionar
+            list.addEventListener('mousedown', e => {
+                const opt = e.target.closest('.nl-broker-opt');
+                if(!opt) return;
+                e.preventDefault();
+                _nlBrokerSet(opt.dataset.name);
+            });
+            input.addEventListener('blur', () => setTimeout(_nlBrokerClose, 100));
+            window.addEventListener('resize', _nlBrokerClose);
+            document.getElementById('form-new-lead').addEventListener('scroll', _nlBrokerClose, true);
+        })();
+
         window.openNewLeadModal = function() {
-            const select = document.getElementById('nl-broker');
+            const search = document.getElementById('nl-broker-search');
             if(currentUser.role === 'Corretor') { 
-                select.value = currentUser.name; 
-                select.disabled = true; 
+                _nlBrokerSet(currentUser.name);
+                search.disabled = true; 
             } else { 
-                select.disabled = false; 
+                _nlBrokerSet('');
+                search.disabled = false; 
             }
             const modal = document.getElementById('modal-new-lead');
             modal.classList.remove('hidden');
@@ -2538,6 +2603,14 @@ window.toggleSidebar = function() {
                     return;
                 }
                 
+                // Digitou um nome no Corretor Atribuído mas não escolheu da lista
+                const nlBrokerTxt = document.getElementById('nl-broker-search').value.trim();
+                if(currentUser.role !== 'Corretor' && nlBrokerTxt && nlBrokerTxt !== document.getElementById('nl-broker').value) {
+                    showToast('Selecione o corretor na lista (só aparecem os ativos).', 'error');
+                    document.getElementById('nl-broker-search').focus();
+                    return;
+                }
+
                 // Determina broker: se for corretor, sempre o próprio; se for gerente sem seleção, próprio; senão valor do select
                 let leadBroker;
                 if(currentUser.role === 'Corretor') {
